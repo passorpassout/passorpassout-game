@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>組長：拉茶15秒生死戰</title>
+    <style>
+        :root { --primary: #f39c12; --danger: #e74c3c; --bg: #1a1a2e; }
+        body { margin: 0; font-family: "Microsoft JhengHei", sans-serif; background: var(--bg); color: white; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        
+        #gameContainer { position: relative; width: 420px; height: 720px; background: #16213e; border: 5px solid var(--primary); border-radius: 15px; box-shadow: 0 0 30px rgba(0,0,0,0.6); overflow: hidden; }
+
+        .overlay { position: absolute; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 25px; text-align: center; background: rgba(26, 26, 46, 0.98); }
+        h1 { color: var(--primary); font-size: 32px; margin-bottom: 5px; }
+        
+        /* 規則說明 */
+        .instruction-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; background: rgba(255,255,255,0.05); padding: 20px; border-radius: 15px; margin: 20px 0; font-size: 14px; }
+        .rule-card { display: flex; flex-direction: column; align-items: center; }
+        .rule-img { width: 50px; height: auto; margin-bottom: 8px; border-radius: 5px; }
+
+        /* 排行榜 */
+        #rankList { width: 90%; margin: 15px 0; font-size: 15px; text-align: left; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 10px; }
+        .rank-item { display: flex; justify-content: space-between; padding: 5px 10px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+        .rank-item:last-child { border: none; }
+        .rank-name { color: var(--primary); font-weight: bold; }
+
+        button { background: var(--primary); border: none; padding: 12px 40px; color: #1a1a2e; font-weight: bold; border-radius: 50px; cursor: pointer; font-size: 18px; transition: 0.3s; }
+        button:hover { transform: scale(1.05); }
+        
+        .hud { position: absolute; top: 15px; width: 100%; display: flex; justify-content: space-around; font-weight: bold; z-index: 10; font-size: 22px; pointer-events: none; }
+        #timerBox { color: var(--danger); font-size: 45px; }
+        
+        canvas { background: linear-gradient(to bottom, #1d1d35, #16213e); display: block; cursor: crosshair; }
+        input { padding: 10px; border-radius: 5px; border: none; margin-bottom: 10px; width: 200px; text-align: center; font-size: 16px; }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <div id="startScreen" class="overlay">
+        <h1>🍵 組長拉茶生死戰</h1>
+        <div class="instruction-grid">
+            <div class="rule-card">
+                <img src="teatarik.png" class="rule-img">
+                <span>拉茶：+10分<br>補充體力</span>
+            </div>
+            <div class="rule-card">
+                <img src="banana.png" class="rule-img">
+                <span>Banana：<br>存量減半</span>
+            </div>
+            <div class="rule-card">
+                <img src="monica.png" class="rule-img">
+                <span>Monica：<br>直接失敗</span>
+            </div>
+            <div class="rule-card">
+                <img src="leader.png" class="rule-img">
+                <span>組長：主角<br>左右接茶</span>
+            </div>
+        </div>
+        <button onclick="startGame()">開始挑戰</button>
+    </div>
+
+    <div id="endScreen" class="overlay" style="display: none;">
+        <h2 id="endMsg">遊戲結束</h2>
+        <p>最終得分：<span id="finalScore" style="font-size: 40px; color: var(--primary);">0</span></p>
+        
+        <div id="saveSection">
+            <input type="text" id="playerName" placeholder="輸入名字登記排行" maxlength="8">
+            <br>
+            <button onclick="saveScore()">提交分數</button>
+        </div>
+
+        <div id="rankList">
+            <div style="text-align:center; color:var(--primary); font-weight:bold; margin-bottom:10px;">🏆 裝置永久排行榜</div>
+            <div id="rankContent"></div>
+        </div>
+        <button onclick="location.reload()" style="background:#555; margin-top:10px;">回主選單</button>
+    </div>
+
+    <div class="hud">
+        <div id="scoreBox">得分: 0</div>
+        <div id="timerBox">15</div>
+    </div>
+    
+    <canvas id="gameCanvas" width="420" height="720"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // --- 資源配置 (請確保副檔名與你的檔案一致) ---
+    const assets = {
+        leader: { src: 'leader.png', w: 100, h: 0 },
+        tea: { src: 'teatarik.png', w: 65, h: 0 },
+        banana: { src: 'banana.png', w: 60, h: 0 },
+        monica: { src: 'monica.png', w: 75, h: 0 }
+    };
+
+    let loaded = 0;
+    Object.values(assets).forEach(obj => {
+        const img = new Image();
+        img.src = obj.src;
+        img.onload = () => {
+            obj.h = obj.w / (img.width / img.height);
+            obj.img = img;
+            loaded++;
+        };
+    });
+
+    let score = 0, timeLeft = 15, teaLevel = 100, gameActive = false, leaderX = 160, items = [];
+
+    function startGame() {
+        document.getElementById('startScreen').style.display = 'none';
+        gameActive = true;
+        const clock = setInterval(() => {
+            if(!gameActive) return clearInterval(clock);
+            timeLeft--;
+            document.getElementById('timerBox').innerText = timeLeft;
+            if(timeLeft <= 0) endGame("🎉 時間到！");
+        }, 1000);
+        spawn();
+        loop();
+    }
+
+    function spawn() {
+        if(!gameActive) return;
+        const types = ['tea', 'tea', 'banana', 'monica'];
+        const type = types[Math.floor(Math.random() * types.length)];
+        items.push({
+            x: Math.random() * (420 - assets[type].w),
+            y: -80,
+            type: type,
+            speed: 5 + (15 - timeLeft) * 0.5
+        });
+        setTimeout(spawn, Math.max(200, 500 - (15 - timeLeft) * 30));
+    }
+
+    function update() {
+        if(!gameActive) return;
+        items.forEach((item, i) => {
+            item.y += item.speed;
+            const target = assets[item.type];
+            // 碰撞檢測 (固定高度，不變胖)
+            if(item.y > 580 && item.y < 650 && item.x > leaderX - 20 && item.x < leaderX + assets.leader.w + 20) {
+                if(item.type === 'tea') { score += 10; teaLevel = Math.min(100, teaLevel + 15); }
+                else if(item.type === 'banana') { teaLevel /= 2; score = Math.max(0, score - 15); }
+                else if(item.type === 'monica') { endGame("💥 打翻了！"); }
+                items.splice(i, 1);
+            }
+            if(item.y > 720) items.splice(i, 1);
+        });
+        teaLevel -= 0.2;
+        if(teaLevel <= 0) endGame("😩 渴死了！");
+        document.getElementById('scoreBox').innerText = "得分: " + score;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, 420, 720);
+        if(assets.leader.img) ctx.drawImage(assets.leader.img, leaderX, 600, assets.leader.w, assets.leader.h);
+        items.forEach(item => {
+            const a = assets[item.type];
+            if(a.img) ctx.drawImage(a.img, item.x, item.y, a.w, a.h);
+        });
+        // 能量條
+        ctx.fillStyle = "rgba(255,255,255,0.1)"; ctx.fillRect(110, 25, 200, 10);
+        ctx.fillStyle = teaLevel > 30 ? "#f39c12" : "#e74c3c";
+        ctx.fillRect(110, 25, (teaLevel/100) * 200, 10);
+    }
+
+    function endGame(msg) {
+        gameActive = false;
+        document.getElementById('endScreen').style.display = 'flex';
+        document.getElementById('endMsg').innerText = msg;
+        document.getElementById('finalScore').innerText = score;
+        showRanks();
+    }
+
+    // 排行榜功能
+    function saveScore() {
+        const name = document.getElementById('playerName').value || "匿名組員";
+        let ranks = JSON.parse(localStorage.getItem('LeaderRank')) || [];
+        ranks.push({name, score});
+        ranks.sort((a,b) => b.score - a.score);
+        localStorage.setItem('LeaderRank', JSON.stringify(ranks.slice(0, 5)));
+        document.getElementById('saveSection').style.display = 'none';
+        showRanks();
+    }
+
+    function showRanks() {
+        const ranks = JSON.parse(localStorage.getItem('LeaderRank')) || [];
+        document.getElementById('rankContent').innerHTML = ranks.map((r, i) => 
+            `<div class="rank-item"><span class="rank-name">${i+1}. ${r.name}</span><span>${r.score}</span></div>`
+        ).join('');
+    }
+
+    canvas.addEventListener('mousemove', e => {
+        const rect = canvas.getBoundingClientRect();
+        leaderX = e.clientX - rect.left - assets.leader.w/2;
+    });
+
+    function loop() { if(gameActive) { update(); draw(); requestAnimationFrame(loop); } }
+</script>
+</body>
+</html>
